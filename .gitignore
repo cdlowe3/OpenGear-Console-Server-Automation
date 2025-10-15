@@ -1,0 +1,59 @@
+# SSH Keys and Certificates
+*.pem
+*.key
+*.crt
+id_rsa*
+*.pub
+*_key
+*_key.*
+
+# Configuration Files with Sensitive Data
+inventory
+hosts
+*.conf
+*.config
+
+# Logs and Reports
+*.log
+*.out
+*.err
+reports/
+logs/
+
+# Backup Archives
+*.tar.gz
+*.zip
+*.bak
+backup_*
+*_backup*
+
+# Environment Files
+.env
+*.env
+.vault_pass
+
+# OS and Editor Files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Temporary Files
+tmp/
+temp/
+*.tmp
+test_*
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Ansible
+*.retry
+.vault_pass
+vault_pass.txt

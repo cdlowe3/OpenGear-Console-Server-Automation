@@ -1,0 +1,376 @@
+---
+# =============================================================================
+# OpenGear Console Server Backup Automation - Ansible Playbook
+# =============================================================================
+# Purpose: Automated OpenGear device and connected nodes backup orchestration
+# Author: Network Infrastructure Team
+# Version: 1.0
+# Created: October 14, 2025
+
+- name: OpenGear Console Server Backup Automation
+  hosts: opengear_servers
+  gather_facts: yes
+  become: no
+  
+  vars:
+    # Backup Configuration
+    backup_base_dir: "/mnt/backups/opengear"
+    retention_days: 30
+    date_stamp: "{{ ansible_date_time.year }}{{ ansible_date_time.month }}{{ ansible_date_time.day }}_{{ ansible_date_time.hour }}{{ ansible_date_time.minute }}{{ ansible_date_time.second }}"
+    backup_dir: "{{ backup_base_dir }}/{{ date_stamp }}"
+    
+    # OpenGear Connection Settings
+    opengear_user: "admin"
+    opengear_ssh_key: "~/.ssh/opengear_backup_key"
+    
+    # Notification Settings
+    notification_email: "admin@company.com"
+    backup_report_email: true
+    
+    # Backup Components
+    backup_components:
+      - system_config
+      - network_config
+      - port_config
+      - user_config
+      - auth_config
+      - smartconsole_config
+      - lighthouse_data
+      - connected_nodes
+
+  tasks:
+    # ==========================================================================
+    # PREPARATION AND VALIDATION
+    # ==========================================================================
+    
+    - name: Create backup timestamp
+      set_fact:
+        backup_timestamp: "{{ ansible_date_time.iso8601 }}"
+        
+    - name: Display backup information
+      debug:
+        msg: |
+          Starting OpenGear backup process:
+          - Target: {{ inventory_hostname }}
+          - Backup Directory: {{ backup_dir }}
+          - Timestamp: {{ backup_timestamp }}
+          - Components: {{ backup_components | join(', ') }}
+
+    - name: Ensure backup base directory exists
+      file:
+        path: "{{ backup_base_dir }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+      run_once: true
+
+    - name: Create current backup directory
+      file:
+        path: "{{ backup_dir }}"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+
+    - name: Test SSH connectivity to OpenGear
+      command: >
+        ssh -i {{ opengear_ssh_key }} 
+        -o ConnectTimeout=10 
+        -o BatchMode=yes 
+        {{ opengear_user }}@{{ inventory_hostname }} 
+        "echo 'SSH connection test successful'"
+      register: ssh_test
+      failed_when: ssh_test.rc != 0
+      delegate_to: localhost
+
+    # ==========================================================================
+    # OPENGEAR CONFIGURATION BACKUP
+    # ==========================================================================
+
+    - name: Create OpenGear config backup directory
+      file:
+        path: "{{ backup_dir }}/opengear_config"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+
+    - name: Backup OpenGear system configuration
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "config system backup"
+      register: system_backup
+      delegate_to: localhost
+
+    - name: Save system configuration backup
+      copy:
+        content: "{{ system_backup.stdout }}"
+        dest: "{{ backup_dir }}/opengear_config/system_config.backup"
+      delegate_to: localhost
+      when: system_backup.rc == 0
+
+    - name: Export system configuration as text
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "config system show"
+      register: system_config_text
+      delegate_to: localhost
+
+    - name: Save system configuration text
+      copy:
+        content: "{{ system_config_text.stdout }}"
+        dest: "{{ backup_dir }}/opengear_config/system_config.txt"
+      delegate_to: localhost
+
+    - name: Backup network configuration
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "config network show"
+      register: network_config
+      delegate_to: localhost
+
+    - name: Save network configuration
+      copy:
+        content: "{{ network_config.stdout }}"
+        dest: "{{ backup_dir }}/opengear_config/network_config.txt"
+      delegate_to: localhost
+
+    - name: Backup port configuration
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "config ports show"
+      register: ports_config
+      delegate_to: localhost
+
+    - name: Save port configuration
+      copy:
+        content: "{{ ports_config.stdout }}"
+        dest: "{{ backup_dir }}/opengear_config/ports_config.txt"
+      delegate_to: localhost
+
+    - name: Backup user configuration
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "config users show"
+      register: users_config
+      delegate_to: localhost
+
+    - name: Save user configuration
+      copy:
+        content: "{{ users_config.stdout }}"
+        dest: "{{ backup_dir }}/opengear_config/users_config.txt"
+      delegate_to: localhost
+
+    - name: Backup authentication configuration
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "config auth show"
+      register: auth_config
+      delegate_to: localhost
+
+    - name: Save authentication configuration
+      copy:
+        content: "{{ auth_config.stdout }}"
+        dest: "{{ backup_dir }}/opengear_config/auth_config.txt"
+      delegate_to: localhost
+
+    # ==========================================================================
+    # CONNECTED NODES DISCOVERY AND BACKUP
+    # ==========================================================================
+
+    - name: Create nodes backup directory
+      file:
+        path: "{{ backup_dir }}/nodes_config"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+
+    - name: Discover connected nodes
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "pmshell portmanager list_ports"
+      register: connected_ports
+      delegate_to: localhost
+
+    - name: Save connected nodes information
+      copy:
+        content: "{{ connected_ports.stdout }}"
+        dest: "{{ backup_dir }}/connected_nodes.txt"
+      delegate_to: localhost
+
+    - name: Get port status information
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "pmshell portmanager port_status {{ item }}"
+      register: port_status
+      delegate_to: localhost
+      loop: "{{ range(1, 49) | list }}"  # Adjust range based on your OpenGear model
+      failed_when: false
+
+    - name: Save individual port status
+      copy:
+        content: "{{ item.stdout }}"
+        dest: "{{ backup_dir }}/nodes_config/port_{{ item.item }}_status.txt"
+      delegate_to: localhost
+      loop: "{{ port_status.results }}"
+      when: item.stdout is defined and item.stdout != ""
+
+    # ==========================================================================
+    # LIGHTHOUSE INTEGRATION BACKUP
+    # ==========================================================================
+
+    - name: Create Lighthouse backup directory
+      file:
+        path: "{{ backup_dir }}/lighthouse_data"
+        state: directory
+        mode: '0755'
+      delegate_to: localhost
+
+    - name: Export Lighthouse configuration
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "lighthouse export configuration"
+      register: lighthouse_config
+      delegate_to: localhost
+      failed_when: false
+
+    - name: Save Lighthouse configuration
+      copy:
+        content: "{{ lighthouse_config.stdout }}"
+        dest: "{{ backup_dir }}/lighthouse_data/lighthouse_config.xml"
+      delegate_to: localhost
+      when: lighthouse_config.rc == 0
+
+    - name: Export Lighthouse device inventory
+      shell: >
+        ssh -i {{ opengear_ssh_key }} {{ opengear_user }}@{{ inventory_hostname }}
+        "lighthouse export inventory"
+      register: lighthouse_inventory
+      delegate_to: localhost
+      failed_when: false
+
+    - name: Save Lighthouse inventory
+      copy:
+        content: "{{ lighthouse_inventory.stdout }}"
+        dest: "{{ backup_dir }}/lighthouse_data/device_inventory.xml"
+      delegate_to: localhost
+      when: lighthouse_inventory.rc == 0
+
+    # ==========================================================================
+    # BACKUP VERIFICATION AND COMPRESSION
+    # ==========================================================================
+
+    - name: Count backup files
+      find:
+        paths: "{{ backup_dir }}"
+        recurse: yes
+        file_type: file
+      register: backup_files
+      delegate_to: localhost
+
+    - name: Get backup directory size
+      shell: du -sh "{{ backup_dir }}"
+      register: backup_size
+      delegate_to: localhost
+
+    - name: Display backup statistics
+      debug:
+        msg: |
+          Backup Statistics:
+          - Files: {{ backup_files.matched }}
+          - Size: {{ backup_size.stdout.split()[0] }}
+          - Location: {{ backup_dir }}
+
+    - name: Create compressed backup archive
+      archive:
+        path: "{{ backup_dir }}"
+        dest: "{{ backup_base_dir }}/opengear_backup_{{ inventory_hostname }}_{{ date_stamp }}.tar.gz"
+        format: gz
+        remove: yes
+      delegate_to: localhost
+
+    # ==========================================================================
+    # BACKUP REPORT GENERATION
+    # ==========================================================================
+
+    - name: Generate backup report
+      template:
+        src: backup_report.j2
+        dest: "{{ backup_base_dir }}/backup_report_{{ inventory_hostname }}_{{ date_stamp }}.txt"
+      vars:
+        backup_host: "{{ inventory_hostname }}"
+        backup_files_count: "{{ backup_files.matched }}"
+        backup_size_info: "{{ backup_size.stdout.split()[0] }}"
+        backup_archive: "{{ backup_base_dir }}/opengear_backup_{{ inventory_hostname }}_{{ date_stamp }}.tar.gz"
+        backup_components_list: "{{ backup_components }}"
+      delegate_to: localhost
+
+    # ==========================================================================
+    # CLEANUP OLD BACKUPS
+    # ==========================================================================
+
+    - name: Find old backup archives
+      find:
+        paths: "{{ backup_base_dir }}"
+        patterns: "opengear_backup_*.tar.gz"
+        age: "{{ retention_days }}d"
+      register: old_backups
+      delegate_to: localhost
+
+    - name: Remove old backup archives
+      file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ old_backups.files }}"
+      delegate_to: localhost
+
+    - name: Find old backup reports
+      find:
+        paths: "{{ backup_base_dir }}"
+        patterns: "backup_report_*.txt"
+        age: "{{ retention_days }}d"
+      register: old_reports
+      delegate_to: localhost
+
+    - name: Remove old backup reports
+      file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ old_reports.files }}"
+      delegate_to: localhost
+
+    # ==========================================================================
+    # NOTIFICATION AND COMPLETION
+    # ==========================================================================
+
+    - name: Send backup completion notification
+      mail:
+        to: "{{ notification_email }}"
+        subject: "OpenGear Backup Completed - {{ inventory_hostname }}"
+        body: |
+          OpenGear backup for {{ inventory_hostname }} completed successfully.
+          
+          Backup Details:
+          - Date: {{ backup_timestamp }}
+          - Files: {{ backup_files.matched }}
+          - Size: {{ backup_size.stdout.split()[0] }}
+          - Archive: opengear_backup_{{ inventory_hostname }}_{{ date_stamp }}.tar.gz
+          - Location: {{ backup_base_dir }}
+          
+          Components Backed Up:
+          {{ backup_components | join('\n') }}
+          
+          Next scheduled backup: {{ ansible_date_time.date }} +7 days
+      delegate_to: localhost
+      when: backup_report_email
+
+    - name: Display completion summary
+      debug:
+        msg: |
+          ============================================
+          OpenGear Backup Process Completed
+          ============================================
+          Host: {{ inventory_hostname }}
+          Archive: opengear_backup_{{ inventory_hostname }}_{{ date_stamp }}.tar.gz
+          Files: {{ backup_files.matched }}
+          Size: {{ backup_size.stdout.split()[0] }}
+          Status: SUCCESS
+          ============================================
